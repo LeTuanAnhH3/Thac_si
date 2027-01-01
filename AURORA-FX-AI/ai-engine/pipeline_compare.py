@@ -1,4 +1,4 @@
-import argparse, json, urllib.error, urllib.request
+import argparse, json, os, uuid, urllib.error, urllib.request
 from pathlib import Path
 import numpy as np
 import pandas as pd
@@ -86,6 +86,26 @@ def log_experiment_d1(api_base, rep, artifact_key):
         print(f"D1_LOG -> {r.status_code}" if r.ok else f"D1_LOG_ERR -> {r.status_code} {r.text[:200]}")
     except requests.RequestException as e:
         print(f"D1_LOG_ERR -> {e}")
+def log_research_run_d1(api_base, rep, artifact_key):
+    import requests
+    payload = {
+        "run_id": str(uuid.uuid4()),
+        "name": f"Compare {rep['dataset']} ({rep['rows_used']} rows)",
+        "code_commit": os.environ.get("AURORA_CODE_COMMIT"),
+        "code_version": os.environ.get("AURORA_CODE_VERSION", "offline-1"),
+        "config_json": {"features": rep["features"], "split_ratio": 0.7, "pipeline": "compare"},
+        "seed": 42,
+        "split_json": {"method": "chronological", "train_rows": rep["train_rows"], "test_rows": rep["test_rows"]},
+        "status": "completed",
+        "artifact_key": artifact_key,
+        "metrics_json": {"models": rep["models"], "anomaly_rate_test": rep["anomaly_rate_test"]},
+    }
+    try:
+        r = requests.post(f"{api_base.rstrip('/')}/api/research-runs", json=payload, timeout=15)
+        print(f"RUN_LOG -> {r.status_code}" if r.ok else f"RUN_LOG_ERR -> {r.status_code} {r.text[:200]}")
+    except requests.RequestException as e:
+        print(f"RUN_LOG_ERR -> {e}")
+
 if __name__ == "__main__":
     a = argparse.ArgumentParser()
     a.add_argument("--input", required=True)
@@ -95,4 +115,5 @@ if __name__ == "__main__":
     args = a.parse_args()
     rep = run(args.input, args.output)
     if args.api_base:
+        log_research_run_d1(args.api_base, rep, args.artifact_key)
         log_experiment_d1(args.api_base, rep, args.artifact_key)

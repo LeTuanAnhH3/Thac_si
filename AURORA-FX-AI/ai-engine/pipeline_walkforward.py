@@ -1,4 +1,4 @@
-import argparse, json
+import argparse, json, os, uuid
 from pathlib import Path
 import numpy as np
 import pandas as pd
@@ -84,6 +84,22 @@ def run_walkforward(input_path: str, output_path: str, min_train: int = 20, step
     print(json.dumps(report, indent=2))
     return report
 
+def log_research_run_d1(api_base, rep, artifact_key):
+    payload = {
+        "run_id": str(uuid.uuid4()),
+        "name": f"WalkForward {rep['dataset']} ({rep['folds_count']} folds)",
+        "code_commit": os.environ.get("AURORA_CODE_COMMIT"),
+        "code_version": os.environ.get("AURORA_CODE_VERSION", "offline-1"),
+        "config_json": {"features": FEATURES, "folds": rep["folds_count"], "pipeline": "walkforward"},
+        "seed": 42,
+        "split_json": {"method": "chronological_walkforward", "folds": rep["folds_count"]},
+        "status": "completed",
+        "artifact_key": artifact_key,
+        "metrics_json": rep["overall"],
+    }
+    r = requests.post(f"{api_base.rstrip('/')}/api/research-runs", json=payload, timeout=15)
+    print(f"RUN_LOG -> {r.status_code}" if r.ok else f"RUN_LOG_ERR -> {r.status_code} {r.text[:200]}")
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--input", required=True)
@@ -93,6 +109,7 @@ if __name__ == "__main__":
     args = ap.parse_args()
     rep = run_walkforward(args.input, args.output)
     if args.api_base:
+        log_research_run_d1(args.api_base, rep, args.artifact_key)
         payload = {
             "name": f"WalkForward {rep['dataset']} ({rep['folds_count']} folds)",
             "objective": "walkforward_benchmark",

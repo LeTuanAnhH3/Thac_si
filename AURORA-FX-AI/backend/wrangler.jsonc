@@ -1,6 +1,9 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "aurora-fx-api",
+  "vars": {
+    "ENVIRONMENT": "production"
+  },
   "main": "src/index.ts",
   "compatibility_date": "2026-12-01",
   "assets": {
