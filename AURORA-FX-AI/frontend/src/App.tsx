@@ -46,14 +46,14 @@ interface ArtifactObject {
 }
 
 const TABS = [
-  { id: "research_dashboard", label: "Research Dashboard" },
-  { id: "market_data", label: "Market Data (XAUUSD)" },
-  { id: "ai_laboratory", label: "AI Laboratory" },
-  { id: "explainable_ai", label: "Explainable AI" },
-  { id: "risk_analytics", label: "Risk Analytics" },
-  { id: "anomaly_detection", label: "Anomaly Detection" },
-  { id: "model_evaluation", label: "Model Evaluation" },
-  { id: "research_center", label: "Research Center" },
+  { id: "research_dashboard", label: VI_LABELS.tabs.dashboard },
+  { id: "market_data", label: VI_LABELS.tabs.marketData },
+  { id: "ai_laboratory", label: VI_LABELS.tabs.aiLab },
+  { id: "explainable_ai", label: VI_LABELS.tabs.xai },
+  { id: "risk_analytics", label: VI_LABELS.tabs.risk },
+  { id: "anomaly_detection", label: VI_LABELS.tabs.anomaly },
+  { id: "model_evaluation", label: VI_LABELS.tabs.evaluation },
+  { id: "research_center", label: VI_LABELS.tabs.center },
 ] as const;
 
 type TabId = (typeof TABS)[number]["id"];
@@ -176,7 +176,7 @@ export default function App() {
         <div>
           <h1>{VI_LABELS.brandTitle}</h1>
           <p className="muted">
-            {summary?.disclaimer ?? "Research output only; not investment advice or a live trading signal."}
+            {summary?.disclaimer ?? VI_LABELS.disclaimer}
           </p>
         </div>
         <button type="button" onClick={() => void loadAll()} disabled={loading}>
@@ -190,7 +190,7 @@ export default function App() {
         <div className="card">
           <div className="muted small">{VI_LABELS.assetMode}</div>
           <div className="mono">
-            {summary?.asset ?? "XAUUSD"} · {summary?.mode ?? "historical_research"}
+            {summary?.asset ?? "XAUUSD"} · {summary?.mode ?? VI_LABELS.modeValue}
           </div>
         </div>
         <div className="card">
@@ -237,10 +237,10 @@ export default function App() {
                   </colgroup>
                   <thead>
                     <tr>
-                      <th>Name</th>
+                      <th>{VI_LABELS.columns.name}</th>
                       <th>TF</th>
-                      <th>Rows</th>
-                      <th>Source</th>
+                      <th>{VI_LABELS.columns.rows}</th>
+                      <th>{VI_LABELS.columns.source}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -271,7 +271,7 @@ export default function App() {
                   </colgroup>
                   <thead>
                     <tr>
-                      <th>Name</th>
+                      <th>{VI_LABELS.columns.name}</th>
                       <th>Model</th>
                       <th>Metrics</th>
                       <th>Status</th>
@@ -340,7 +340,7 @@ export default function App() {
                 <textarea
                   value={noteBody}
                   onChange={(e) => setNoteBody(e.target.value)}
-                  placeholder="Observation or checklist..."
+                  placeholder={VI_LABELS.notes.bodyPlaceholder}
                   rows={3}
                 />
                 <button type="submit">Save Note</button>
