@@ -176,7 +176,7 @@ export default function App() {
         <div>
           <h1>{VI_LABELS.brandTitle}</h1>
           <p className="muted">
-            {summary?.disclaimer ?? VI_LABELS.disclaimer}
+            {VI_LABELS.disclaimer}
           </p>
         </div>
         <button type="button" onClick={() => void loadAll()} disabled={loading}>
@@ -190,7 +190,7 @@ export default function App() {
         <div className="card">
           <div className="muted small">{VI_LABELS.assetMode}</div>
           <div className="mono">
-            {summary?.asset ?? "XAUUSD"} · {summary?.mode ?? VI_LABELS.modeValue}
+            {summary?.asset ?? "XAUUSD"} · {summary?.mode === "historical_research" ? VI_LABELS.modeValue : (summary?.mode ?? VI_LABELS.modeValue)}
           </div>
         </div>
         <div className="card">
