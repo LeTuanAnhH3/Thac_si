@@ -15,7 +15,8 @@
     {
       "binding": "DB",
       "database_name": "aurora_fx_db",
-      "database_id": "32464471-09b1-4ebd-b724-09da77fb662d"
+      "database_id": "32464471-09b1-4ebd-b724-09da77fb662d",
+      "migrations_dir": "../database/migrations"
     }
   ],
   "r2_buckets": [
@@ -23,5 +24,8 @@
       "binding": "ARTIFACTS",
       "bucket_name": "aurora-fx-artifacts"
     }
-  ]
+  ],
+  "triggers": {
+    "crons": ["* * * * *"]
+  }
 }

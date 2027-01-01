@@ -1,449 +1,73 @@
-interface Env {
-  ASSETS: Fetcher;
-  DB: D1Database;
-  ARTIFACTS: R2Bucket;
-  ENVIRONMENT?: string;
-  AI_ENGINE_URL?: string;
+interface Env { ASSETS: Fetcher; DB: D1Database; ARTIFACTS: R2Bucket; ENVIRONMENT?: string; }
+type Timeframe = "1m"|"1h"|"1d"|"1mo"|"1y";
+interface Candle { timestamp:number; open:number; high:number; low:number; close:number }
+interface YahooChartData { chart?:{result?:Array<{timestamp?:number[];indicators?:{quote?:Array<{open?:Array<number|null>;high?:Array<number|null>;low?:Array<number|null>;close?:Array<number|null>}>};meta?:{regularMarketPrice?:number}}>};}
+interface FrameData { timeframe:Timeframe; current_price:number|null; updated_at:string|null; current_source:string; chart_source:string; candles:Candle[]; sessionUtc:string; summarizeSeries:{direction:"up"|"down"|"flat";changePct:number;rangeAbs:number;rangePct:number;atrLike:number;pace:string;trend:string;count:number}; cache_fallback:boolean; }
+interface LedgerSignal { id:string; created_at:string; status:"OPEN"|"EVALUATED"; signal:"BUY"|"SELL"|"HOLD"; confidence:number; entry_ref:number; exit_ref:number|null; pnl_pct:number|null; outcome:"WIN"|"LOSS"|"FLAT"|null; horizon_sec:number; session_utc:string; source_quality:"REAL_CANDLES"|"LOCAL_POINTS"|"LOW_CONFIDENCE"; data_quality:{has_real_candles:boolean;staleness_sec:number}; }
+const H={"content-type":"application/json; charset=utf-8","access-control-allow-origin":"*","access-control-allow-methods":"GET,POST,OPTIONS","access-control-allow-headers":"content-type"};
+const j=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:H});
+const TIMEFRAMES:Record<string,Timeframe>={"1m":"1m",minute:"1m","1h":"1h",hour:"1h","1d":"1d",day:"1d","1mo":"1mo",month:"1mo","1y":"1y",year:"1y"};
+const CHART:Record<Timeframe,{interval:string;range:string}>={"1m":{interval:"1m",range:"1d"},"1h":{interval:"5m",range:"5d"},"1d":{interval:"15m",range:"5d"},"1mo":{interval:"1d",range:"1mo"},"1y":{interval:"1wk",range:"1y"}};
+const LEDGER="signals/xauusd-ledger.json", COOLDOWN="signals/xauusd-cooldown.json";
+function session(hour:number){if(hour>=12&&hour<16)return{detectSessionUtc:"giao_thoa_eu_my",sessionUtc:"Giao thoa Âu-Mỹ"};if(hour>=12&&hour<21)return{detectSessionUtc:"my",sessionUtc:"Mỹ"};if(hour>=7&&hour<16)return{detectSessionUtc:"eu",sessionUtc:"Âu"};if(hour>=0&&hour<8)return{detectSessionUtc:"asia",sessionUtc:"Á"};return{detectSessionUtc:"ngoai_gio",sessionUtc:"Ngoài phiên"};}
+function summary(candles:Candle[]){
+ const closes=candles.map(c=>c.close).filter(Number.isFinite),first=closes[0]??null,last=closes.at(-1)??null,changePct=first&&last?((last-first)/first)*100:0;
+ const rangeAbs=closes.length?Math.max(...closes)-Math.min(...closes):0,rangePct=closes.length&&Math.min(...closes)?rangeAbs/Math.min(...closes)*100:0;
+ const atrLike=candles.length?candles.reduce((s,c)=>s+Math.max(0,c.high-c.low),0)/candles.length:0,pacePerBar=candles.length>1?Math.abs(changePct)/candles.length:Math.abs(changePct);
+ const pace=pacePerBar>=.35?"Đột biến":pacePerBar>=.12?"Nhanh":pacePerBar>=.04?"Trung bình":"Chậm",direction:"up"|"down"|"flat"=changePct>.05?"up":changePct<-.05?"down":"flat";
+ return{direction,changePct,rangeAbs,rangePct,atrLike,pace,trend:direction==="up"?"Tăng mô tả":direction==="down"?"Giảm mô tả":"Đi ngang",count:candles.length};
 }
-
-interface YahooChartData {
-  chart?: {
-    result?: Array<{
-      timestamp?: number[];
-      indicators?: {
-        quote?: Array<{
-          open?: Array<number | null>;
-          high?: Array<number | null>;
-          low?: Array<number | null>;
-          close?: Array<number | null>;
-        }>;
-      };
-      meta?: { regularMarketPrice?: number };
-    }>;
-  };
+async function fetchFrame(env:Env,timeframe:Timeframe):Promise<FrameData>{
+ const config=CHART[timeframe],cacheKey=`realtime/xauusd/${timeframe}.json`;let currentPrice:null|number=null,updatedAt:null|string=null,currentSource="unavailable";
+ try{const r=await fetch("https://api.gold-api.com/price/XAU",{signal:AbortSignal.timeout(8000)});if(r.ok){const d=await r.json() as{price?:number;updatedAt?:string};if(typeof d.price==="number"){currentPrice=d.price;updatedAt=d.updatedAt??null;currentSource="GoldAPI XAU";}}}catch{}
+ let candles:Candle[]=[],chartSource="unavailable";
+ for(const host of ["query2.finance.yahoo.com","query1.finance.yahoo.com"]){
+  try{const u=new URL(`https://${host}/v8/finance/chart/GC=F`);u.searchParams.set("interval",config.interval);u.searchParams.set("range",config.range);const r=await fetch(u,{signal:AbortSignal.timeout(8000),headers:{ "user-agent":"Mozilla/5.0"}});if(r.ok){const d=await r.json() as YahooChartData,result=d.chart?.result?.[0],quote=result?.indicators?.quote?.[0],ts=result?.timestamp??[];const next=ts.map((timestamp,i)=>({timestamp,open:Number(quote?.open?.[i]),high:Number(quote?.high?.[i]),low:Number(quote?.low?.[i]),close:Number(quote?.close?.[i])})).filter(c=>[c.open,c.high,c.low,c.close].every(Number.isFinite));if(next.length){candles=next;chartSource="Yahoo GC=F";if(currentPrice===null&&typeof result?.meta?.regularMarketPrice==="number"){currentPrice=result.meta.regularMarketPrice;currentSource="Yahoo GC=F";}break;}}}catch{}
+ }
+ const payload:FrameData={timeframe,current_price:currentPrice,updated_at:updatedAt,current_source:currentSource,chart_source:chartSource,candles,...session(new Date().getUTCHours()),summarizeSeries:summary(candles),cache_fallback:false};
+ const cached=await env.ARTIFACTS.get(cacheKey);
+ if(cached&&!candles.length){try{const snapshot=await cached.json() as FrameData;if(snapshot.candles?.length){payload.candles=snapshot.candles;payload.summarizeSeries=summary(snapshot.candles);payload.cache_fallback=true;}}catch{}}
+ if(currentPrice!==null||candles.length){await env.ARTIFACTS.put(cacheKey,JSON.stringify(payload),{httpMetadata:{contentType:"application/json"}}).catch(()=>undefined);return payload;}
+ if(cached){try{return {...await cached.json() as FrameData,cache_fallback:true};}catch{}}return payload;
 }
-
-const H = {
-  "content-type": "application/json; charset=utf-8",
-  "access-control-allow-origin": "*",
-  "access-control-allow-methods": "GET, POST, PUT, OPTIONS",
-  "access-control-allow-headers": "content-type",
-};
-const j = (data: unknown, status = 200) => {
-  const requestId = crypto.randomUUID();
-  const headers = { ...H, "x-request-id": requestId };
-  console.info(JSON.stringify({ event: "api_response", request_id: requestId, status }));
-  return new Response(JSON.stringify(data), { status, headers });
-};
-
-const ROLE_LEVEL: Record<string, number> = { viewer: 1, researcher: 2, reviewer: 3, admin: 4 };
-
-async function actor(request: Request, env: Env): Promise<{ subject: string; role: string } | null> {
-  const subject = request.headers.get("cf-access-authenticated-user-email") ||
-    (env.ENVIRONMENT === "local" ? (request.headers.get("x-local-user") || "local-dev") : null);
-  if (!subject) return null;
-  const row = await env.DB.prepare("SELECT role FROM users WHERE subject=?1").bind(subject).first<{ role: string }>();
-  return { subject, role: row?.role ?? (env.ENVIRONMENT === "local" ? "researcher" : "viewer") };
+async function readLedger(env:Env):Promise<LedgerSignal[]>{
+ const obj=await env.ARTIFACTS.get(LEDGER);if(!obj)return[];try{return await obj.json() as LedgerSignal[];}catch{return[];}
 }
-
-async function authorize(request: Request, env: Env, required: string): Promise<{ subject: string; role: string } | Response> {
-  const user = await actor(request, env);
-  if (!user || (ROLE_LEVEL[user.role] ?? 0) < (ROLE_LEVEL[required] ?? 99)) {
-    return j({ error: "Forbidden" }, 403);
-  }
-  return user;
+async function writeLedger(env:Env,ledger:LedgerSignal[]){await env.ARTIFACTS.put(LEDGER,JSON.stringify(ledger),{httpMetadata:{contentType:"application/json"}});}
+async function writeD1(env:Env,row:LedgerSignal){
+ try{await env.DB.prepare("INSERT INTO signal_ledger(id,created_at,status,signal,confidence,entry_ref,exit_ref,pnl_pct,outcome,horizon_sec,session_utc,source_quality,has_real_candles,staleness_sec) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14) ON CONFLICT(id) DO UPDATE SET status=excluded.status,exit_ref=excluded.exit_ref,pnl_pct=excluded.pnl_pct,outcome=excluded.outcome").bind(row.id,row.created_at,row.status,row.signal,row.confidence,row.entry_ref,row.exit_ref,row.pnl_pct,row.outcome,row.horizon_sec,row.session_utc,row.source_quality,row.data_quality.has_real_candles?1:0,row.data_quality.staleness_sec).run();}catch{}
 }
-
-async function audit(env: Env, user: { subject: string; role: string }, action: string, resource: string, resourceId: string | number | null, details: unknown = {}) {
-  await env.DB.prepare("INSERT INTO audit_log(actor,action,resource,resource_id,details_json) VALUES(?1,?2,?3,?4,?5)").bind(user.subject, action, resource, resourceId === null ? null : String(resourceId), JSON.stringify(details)).run();
+async function evaluateOpen(env:Env,exitRef:number,deadband=.05){
+ const ledger=await readLedger(env),now=Date.now();for(const x of ledger){if(x.status==="OPEN"&&now-Date.parse(x.created_at)>=x.horizon_sec*1000){x.exit_ref=exitRef;x.pnl_pct=x.signal==="BUY"?((exitRef-x.entry_ref)/x.entry_ref)*100:x.signal==="SELL"?((x.entry_ref-exitRef)/x.entry_ref)*100:0;x.outcome=Math.abs(x.pnl_pct)<deadband?"FLAT":x.pnl_pct>0?"WIN":"LOSS";x.status="EVALUATED";await writeD1(env,x);}}
+ await writeLedger(env,ledger);return ledger;
 }
-
-function safeSlug(value: string): string {
-  return value.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-|-$/g, "");
+function metrics(ledger:LedgerSignal[]){
+ const evaluated=ledger.filter(x=>x.status==="EVALUATED"&&x.pnl_pct!==null),wins=evaluated.filter(x=>x.outcome==="WIN").length,losses=evaluated.filter(x=>x.outcome==="LOSS").length,flats=evaluated.filter(x=>x.outcome==="FLAT").length;
+ const profits=evaluated.filter(x=>(x.pnl_pct??0)>0).reduce((s,x)=>s+(x.pnl_pct??0),0),lossAbs=evaluated.filter(x=>(x.pnl_pct??0)<0).reduce((s,x)=>s+Math.abs(x.pnl_pct??0),0);
+ const winRate=evaluated.length?wins/evaluated.length*100:0,expectancy=evaluated.length?evaluated.reduce((s,x)=>s+(x.pnl_pct??0),0)/evaluated.length:0;
+ const mae=evaluated.length?evaluated.reduce((s,x)=>s+Math.abs(x.pnl_pct??0),0)/evaluated.length:0;
+ const calibration=[{bucket:"0–40",min:0,max:40},{bucket:"41–60",min:41,max:60},{bucket:"61–80",min:61,max:80},{bucket:"81–100",min:81,max:100}].map(b=>{const group=evaluated.filter(x=>x.confidence>=b.min&&x.confidence<=b.max),actual=group.length?group.filter(x=>x.outcome==="WIN").length/group.length*100:0,predicted=group.length?group.reduce((s,x)=>s+x.confidence,0)/group.length:0;return{bucket:b.bucket,count:group.length,predicted_confidence_pct:predicted,actual_win_pct:actual,calibration_gap_pct:actual-predicted};});
+ return{evaluated:evaluated.length,open:ledger.filter(x=>x.status==="OPEN").length,wins,losses,flats,win_rate_pct:winRate,expectancy_pct:expectancy,profit_factor:lossAbs?profits/lossAbs:profits?99:0,mae_pct:mae,calibration};
 }
-
-function parseCsv(text: string): string[][] {
-  const rows: string[][] = [];
-  let row: string[] = [];
-  let cell = "";
-  let quoted = false;
-  for (let i = 0; i < text.length; i++) {
-    const char = text[i];
-    if (char === '"' && quoted && text[i + 1] === '"') {
-      cell += '"';
-      i++;
-    } else if (char === '"') {
-      quoted = !quoted;
-    } else if (char === "," && !quoted) {
-      row.push(cell.trim());
-      cell = "";
-    } else if ((char === "\n" || char === "\r") && !quoted) {
-      if (char === "\r" && text[i + 1] === "\n") i++;
-      row.push(cell.trim());
-      if (row.some((v) => v !== "")) rows.push(row);
-      row = [];
-      cell = "";
-    } else {
-      cell += char;
-    }
-  }
-  row.push(cell.trim());
-  if (row.some((v) => v !== "")) rows.push(row);
-  return rows;
-}
-
-async function sha256(text: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-function qualityReport(csv: string, timezone: string) {
-  const rows = parseCsv(csv);
-  const headers = (rows[0] ?? []).map((v) => v.toLowerCase());
-  const required = ["timestamp", "open", "high", "low", "close"];
-  const missingColumns = required.filter((c) => !headers.includes(c));
-  const indexes = Object.fromEntries(required.map((c) => [c, headers.indexOf(c)]));
-  const report = {
-    schema: { required, missing_columns: missingColumns },
-    rows_count: Math.max(0, rows.length - 1),
-    invalid_rows: 0,
-    missing_timestamp: 0,
-    duplicate_timestamp: 0,
-    non_increasing_timestamp: 0,
-    invalid_ohlc: 0,
-    zero_range: 0,
-    missing_values: 0,
-    start_at: null as string | null,
-    end_at: null as string | null,
-    timezone,
-  };
-  const seen = new Set<string>();
-  let previous = 0;
-  for (const row of rows.slice(1)) {
-    const timestamp = row[indexes.timestamp] ?? "";
-    const values = required.slice(1).map((c) => Number(row[indexes[c]]));
-    const time = Date.parse(timestamp);
-    if (!timestamp) report.missing_timestamp++;
-    if (timestamp && seen.has(timestamp)) report.duplicate_timestamp++;
-    seen.add(timestamp);
-    if (Number.isFinite(time)) {
-      if (previous && time <= previous) report.non_increasing_timestamp++;
-      previous = time;
-      report.start_at ??= timestamp;
-      report.end_at = timestamp;
-    }
-    if (values.some((v) => !Number.isFinite(v))) report.missing_values++;
-    const [open, high, low, close] = values;
-    if (Number.isFinite(open) && Number.isFinite(high) && Number.isFinite(low) && Number.isFinite(close)) {
-      if (high < Math.max(open, close) || low > Math.min(open, close) || high < low) report.invalid_ohlc++;
-      if (high === low) report.zero_range++;
-    }
-    if (!timestamp || !Number.isFinite(time) || values.some((v) => !Number.isFinite(v))) report.invalid_rows++;
-  }
-  const issues = report.schema.missing_columns.length + report.invalid_rows + report.duplicate_timestamp +
-    report.non_increasing_timestamp + report.invalid_ohlc + report.zero_range;
-  const score = report.rows_count ? Math.max(0, Math.round(100 - (issues / report.rows_count) * 100)) : 0;
-  return { ...report, quality_score: score, quality_status: score >= 95 ? "passed" : score >= 80 ? "warning" : "failed" };
-}
-
-export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
-    if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: H });
-    const url = new URL(request.url);
-    if (url.pathname === "/api/health" && request.method === "GET") {
-      const d1Start = Date.now();
-      let d1 = "missing";
-      try {
-        await env.DB.prepare("SELECT 1").first();
-        d1 = "connected";
-      } catch {
-        d1 = "error";
-      }
-      const d1Latency = Date.now() - d1Start;
-      const r2Start = Date.now();
-      let r2 = "missing";
-      try {
-        await env.ARTIFACTS.list({ limit: 1 });
-        r2 = "connected";
-      } catch {
-        r2 = "error";
-      }
-      const r2Latency = Date.now() - r2Start;
-      let aiEngine = "not_configured";
-      if (env.AI_ENGINE_URL) {
-        try {
-          const response = await fetch(`${env.AI_ENGINE_URL.replace(/\/$/, "")}/health`, { signal: AbortSignal.timeout(3000) });
-          aiEngine = response.ok ? "connected" : "error";
-        } catch {
-          aiEngine = "error";
-        }
-      }
-      console.info(JSON.stringify({ event: "health_check", d1, r2, ai_engine: aiEngine, d1_latency_ms: d1Latency, r2_latency_ms: r2Latency }));
-      return j({ status: d1 === "connected" && r2 === "connected" ? "ok" : "degraded", service: "AURORA-FX AI Research API", version: "0.2.0", database: d1, artifacts: r2, ai_engine: aiEngine, latency_ms: { d1: d1Latency, r2: r2Latency } });
-    }
-    if (url.pathname === "/api/research/summary" && request.method === "GET") {
-      const [d, e, n] = await Promise.all([
-        env.DB.prepare("SELECT COUNT(*) AS count FROM datasets").first<{ count: number }>(),
-        env.DB.prepare("SELECT COUNT(*) AS count FROM experiments").first<{ count: number }>(),
-        env.DB.prepare("SELECT COUNT(*) AS count FROM research_notes").first<{ count: number }>(),
-      ]);
-      return j({ asset: "XAUUSD", mode: "historical_research", modules: ["research_dashboard", "market_data", "ai_laboratory", "explainable_ai", "risk_analytics", "anomaly_detection", "model_evaluation", "research_center"], counts: { datasets: d?.count ?? 0, experiments: e?.count ?? 0, research_notes: n?.count ?? 0 }, disclaimer: "Research output only; not investment advice or a live trading signal." });
-    }
-    if (url.pathname === "/api/realtime/xauusd" && request.method === "GET") {
-      const timeframe = url.searchParams.get("timeframe") ?? "minute";
-      const chartMap: Record<string, { interval: string; range: string }> = {
-        minute: { interval: "1m", range: "1d" },
-        hour: { interval: "5m", range: "5d" },
-        day: { interval: "15m", range: "5d" },
-        month: { interval: "1d", range: "1mo" },
-        year: { interval: "1wk", range: "1y" },
-      };
-      const chartConfig = chartMap[timeframe] ?? chartMap.minute;
-      let currentPrice: number | null = null;
-      let updatedAt: string | null = null;
-      let currentSource = "unavailable";
-      try {
-        const current = await fetch("https://api.gold-api.com/price/XAU", { signal: AbortSignal.timeout(8000) });
-        if (current.ok) {
-          const data = await current.json() as { price?: number; updatedAt?: string };
-          if (typeof data.price === "number") {
-            currentPrice = data.price;
-            updatedAt = data.updatedAt ?? null;
-            currentSource = "GoldAPI XAU";
-          }
-        }
-      } catch {
-        currentSource = "unavailable";
-      }
-      const chartUrl = new URL("https://query2.finance.yahoo.com/v8/finance/chart/GC=F");
-      chartUrl.searchParams.set("interval", chartConfig.interval);
-      chartUrl.searchParams.set("range", chartConfig.range);
-      let candles: Array<{ timestamp: number; open: number; high: number; low: number; close: number }> = [];
-      let chartSource = "unavailable";
-      try {
-        const chart = await fetch(chartUrl, { signal: AbortSignal.timeout(8000), headers: { "user-agent": "Mozilla/5.0" } });
-        if (chart.ok) {
-          const data = await chart.json() as YahooChartData;
-          const result = data.chart?.result?.[0];
-          const quote = result?.indicators?.quote?.[0];
-          const timestamps = result?.timestamp ?? [];
-          candles = timestamps.map((timestamp, i) => ({
-            timestamp,
-            open: Number(quote?.open?.[i]),
-            high: Number(quote?.high?.[i]),
-            low: Number(quote?.low?.[i]),
-            close: Number(quote?.close?.[i]),
-          })).filter((c) => [c.open, c.high, c.low, c.close].every(Number.isFinite));
-          if (currentPrice === null && typeof result?.meta?.regularMarketPrice === "number") {
-            currentPrice = result.meta.regularMarketPrice;
-            currentSource = "Yahoo GC=F";
-          }
-          chartSource = "Yahoo GC=F";
-        }
-      } catch {
-        chartSource = "unavailable";
-      }
-      return j({
-        symbol: "XAU",
-        currency: "USD",
-        current_price: currentPrice,
-        updated_at: updatedAt,
-        current_source: currentSource,
-        chart_source: chartSource,
-        timeframe,
-        candles,
-        disclaimer: "Academic real-time observation only; not investment advice or a live trading signal.",
-      });
-    }
-    if (url.pathname === "/api/audit" && request.method === "GET") {
-      const auth = await authorize(request, env, "admin");
-      if (auth instanceof Response) return auth;
-      const { results } = await env.DB.prepare("SELECT id,actor,action,resource,resource_id,details_json,created_at FROM audit_log ORDER BY id DESC LIMIT 500").all();
-      return j({ audit: results });
-    }
-    if (url.pathname === "/api/datasets" && request.method === "GET") {
-      const { results } = await env.DB.prepare("SELECT id,name,asset,timeframe,source_name,license_note,rows_count,version,checksum_sha256,timezone,start_at,end_at,quality_status,quality_report_key,source_artifact_key,created_at FROM datasets ORDER BY id DESC").all();
-      return j({ datasets: results });
-    }
-    if (url.pathname === "/api/datasets" && request.method === "POST") {
-      const auth = await authorize(request, env, "researcher");
-      if (auth instanceof Response) return auth;
-      const body = await request.json().catch(() => null) as { name?: string; asset?: string; timeframe?: string; source_name?: string; license_note?: string; timezone?: string; source_key?: string } | null;
-      if (!body?.name?.trim() || !body.timeframe?.trim() || !body.source_key?.trim()) return j({ error: "name, timeframe and source_key are required" }, 400);
-      const source = await env.ARTIFACTS.get(body.source_key);
-      if (!source) return j({ error: "Source artifact not found" }, 404);
-      const csv = await source.text();
-      const report = qualityReport(csv, body.timezone?.trim() || "UTC");
-      if (report.schema.missing_columns.length) return j({ error: "Missing required CSV columns", missing_columns: report.schema.missing_columns }, 400);
-      const checksum = await sha256(csv);
-      const slug = safeSlug(body.name);
-      const existing = await env.DB.prepare("SELECT COALESCE(MAX(version),0) AS version FROM datasets WHERE name=?1").bind(body.name.trim()).first<{ version: number }>();
-      const version = (existing?.version ?? 0) + 1;
-      const sourceKey = `datasets/${slug}/v${version}/source.csv`;
-      const qualityKey = `datasets/${slug}/v${version}/quality.json`;
-      await env.ARTIFACTS.put(sourceKey, csv, { httpMetadata: { contentType: "text/csv; charset=utf-8" } });
-      await env.ARTIFACTS.put(qualityKey, JSON.stringify({ ...report, checksum_sha256: checksum, dataset: body.name.trim(), version }, null, 2), { httpMetadata: { contentType: "application/json" } });
-      const result = await env.DB.prepare("INSERT INTO datasets(name,asset,timeframe,source_name,license_note,rows_count,version,checksum_sha256,timezone,start_at,end_at,quality_status,quality_report_key,source_artifact_key) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)").bind(body.name.trim(), body.asset?.trim() || "XAUUSD", body.timeframe.trim(), body.source_name?.trim() || null, body.license_note?.trim() || null, report.rows_count, version, checksum, report.timezone, report.start_at, report.end_at, report.quality_status, qualityKey, sourceKey).run();
-      await env.ARTIFACTS.delete(body.source_key);
-      await audit(env, auth, "dataset.register", "dataset", result.meta.last_row_id, { version, checksum_sha256: checksum, quality_status: report.quality_status });
-      return j({ ok: true, id: result.meta.last_row_id, version, checksum_sha256: checksum, quality_status: report.quality_status, quality_report_key: qualityKey, source_artifact_key: sourceKey }, 201);
-    }
-    if (url.pathname === "/api/research-runs" && request.method === "GET") {
-      const { results } = await env.DB.prepare("SELECT id,run_id,name,dataset_id,dataset_version,code_commit,code_version,config_json,seed,split_json,status,artifact_key,metrics_json,created_at,completed_at FROM research_runs ORDER BY id DESC").all();
-      return j({ research_runs: results });
-    }
-    if (url.pathname === "/api/research-runs" && request.method === "POST") {
-      const auth = await authorize(request, env, "researcher");
-      if (auth instanceof Response) return auth;
-      const b = await request.json().catch(() => null) as { run_id?: string; name?: string; dataset_id?: number | null; dataset_version?: number | null; code_commit?: string; code_version?: string; config_json?: unknown; seed?: number | null; split_json?: unknown; status?: string; artifact_key?: string; metrics_json?: unknown } | null;
-      if (!b?.name?.trim()) return j({ error: "name is required" }, 400);
-      const runId = b.run_id?.trim() || crypto.randomUUID();
-      const config = typeof b.config_json === "string" ? b.config_json : JSON.stringify(b.config_json ?? {});
-      const split = typeof b.split_json === "string" ? b.split_json : JSON.stringify(b.split_json ?? {});
-      const metrics = typeof b.metrics_json === "string" ? b.metrics_json : b.metrics_json ? JSON.stringify(b.metrics_json) : null;
-      const status = b.status?.trim() || "draft";
-      const r = await env.DB.prepare("INSERT INTO research_runs(run_id,name,dataset_id,dataset_version,code_commit,code_version,config_json,seed,split_json,status,artifact_key,metrics_json,completed_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)").bind(runId, b.name.trim(), b.dataset_id ?? null, b.dataset_version ?? null, b.code_commit?.trim() || null, b.code_version?.trim() || null, config, b.seed ?? null, split, status, b.artifact_key?.trim() || null, metrics, status === "completed" || status === "failed" ? new Date().toISOString() : null).run();
-      await audit(env, auth, "research_run.create", "research_run", r.meta.last_row_id, { run_id: runId, status });
-      return j({ ok: true, id: r.meta.last_row_id, run_id: runId }, 201);
-    }
-    if (url.pathname === "/api/models" && request.method === "GET") {
-      const { results } = await env.DB.prepare("SELECT id,model_key,name,version,framework,status,config_json,artifact_key,created_at FROM model_registry ORDER BY id DESC").all();
-      return j({ models: results });
-    }
-    if (url.pathname === "/api/models" && request.method === "POST") {
-      const auth = await authorize(request, env, "researcher");
-      if (auth instanceof Response) return auth;
-      const b = await request.json().catch(() => null) as { model_key?: string; name?: string; version?: string; framework?: string; status?: string; config_json?: unknown; artifact_key?: string } | null;
-      if (!b?.name?.trim() || !b.version?.trim()) return j({ error: "name and version are required" }, 400);
-      const key = b.model_key?.trim() || `${safeSlug(b.name)}-${safeSlug(b.version)}`;
-      const config = typeof b.config_json === "string" ? b.config_json : JSON.stringify(b.config_json ?? {});
-      const r = await env.DB.prepare("INSERT INTO model_registry(model_key,name,version,framework,status,config_json,artifact_key) VALUES(?1,?2,?3,?4,?5,?6,?7)").bind(key, b.name.trim(), b.version.trim(), b.framework?.trim() || null, b.status?.trim() || "draft", config, b.artifact_key?.trim() || null).run();
-      await audit(env, auth, "model.register", "model", r.meta.last_row_id, { model_key: key, version: b.version.trim() });
-      return j({ ok: true, id: r.meta.last_row_id, model_key: key }, 201);
-    }
-    if (url.pathname === "/api/model-evaluations" && request.method === "GET") {
-      const { results } = await env.DB.prepare("SELECT id,model_id,run_id,dataset_id,metrics_json,baseline_model_id,baseline_metrics_json,alert_json,created_at FROM model_evaluations ORDER BY id DESC").all();
-      return j({ evaluations: results });
-    }
-    if (url.pathname === "/api/model-evaluations" && request.method === "POST") {
-      const auth = await authorize(request, env, "researcher");
-      if (auth instanceof Response) return auth;
-      const b = await request.json().catch(() => null) as { model_id?: number; run_id?: string; dataset_id?: number; metrics_json?: unknown; baseline_model_id?: number; baseline_metrics_json?: unknown } | null;
-      if (!b?.model_id || !b.metrics_json) return j({ error: "model_id and metrics_json are required" }, 400);
-      const metrics = typeof b.metrics_json === "string" ? JSON.parse(b.metrics_json) as Record<string, number> : b.metrics_json as Record<string, number>;
-      const baseline = typeof b.baseline_metrics_json === "string" ? JSON.parse(b.baseline_metrics_json) as Record<string, number> : (b.baseline_metrics_json ?? {}) as Record<string, number>;
-      const alerts: string[] = [];
-      for (const metric of ["accuracy", "macro_f1", "f1"]) {
-        if (typeof metrics[metric] === "number" && typeof baseline[metric] === "number" && metrics[metric] < baseline[metric] - 0.02) alerts.push(`${metric}_degraded`);
-      }
-      const alertJson = JSON.stringify({ alerts, threshold: 0.02, status: alerts.length ? "warning" : "ok" });
-      const r = await env.DB.prepare("INSERT INTO model_evaluations(model_id,run_id,dataset_id,metrics_json,baseline_model_id,baseline_metrics_json,alert_json) VALUES(?1,?2,?3,?4,?5,?6,?7)").bind(b.model_id, b.run_id?.trim() || null, b.dataset_id ?? null, JSON.stringify(metrics), b.baseline_model_id ?? null, Object.keys(baseline).length ? JSON.stringify(baseline) : null, alertJson).run();
-      await audit(env, auth, "model_evaluation.create", "model_evaluation", r.meta.last_row_id, { model_id: b.model_id, alerts });
-      return j({ ok: true, id: r.meta.last_row_id, alert_json: alertJson }, 201);
-    }
-    if (url.pathname === "/api/anomaly-feedback" && request.method === "GET") {
-      const { results } = await env.DB.prepare("SELECT id,dataset_id,run_id,timestamp,anomaly_score,label,notes,created_at FROM anomaly_feedback ORDER BY id DESC").all();
-      return j({ feedback: results });
-    }
-    if (url.pathname === "/api/anomaly-feedback" && request.method === "POST") {
-      const auth = await authorize(request, env, "researcher");
-      if (auth instanceof Response) return auth;
-      const b = await request.json().catch(() => null) as { dataset_id?: number; run_id?: string; timestamp?: string; anomaly_score?: number; label?: string; notes?: string } | null;
-      if (!b?.timestamp?.trim() || !b.label?.trim()) return j({ error: "timestamp and label are required" }, 400);
-      const labels = ["valid", "false_positive", "false_negative", "review"];
-      if (!labels.includes(b.label)) return j({ error: "Invalid anomaly label" }, 400);
-      const r = await env.DB.prepare("INSERT INTO anomaly_feedback(dataset_id,run_id,timestamp,anomaly_score,label,notes) VALUES(?1,?2,?3,?4,?5,?6)").bind(b.dataset_id ?? null, b.run_id?.trim() || null, b.timestamp.trim(), typeof b.anomaly_score === "number" ? b.anomaly_score : null, b.label, b.notes?.trim() || null).run();
-      await audit(env, auth, "anomaly_feedback.create", "anomaly_feedback", r.meta.last_row_id, { label: b.label, timestamp: b.timestamp.trim() });
-      return j({ ok: true, id: r.meta.last_row_id }, 201);
-    }
-    if (url.pathname === "/api/jobs" && request.method === "GET") {
-      const { results } = await env.DB.prepare("SELECT id,job_id,pipeline,input_key,output_key,config_json,status,attempts,error,created_at,started_at,completed_at FROM ai_jobs ORDER BY id DESC").all();
-      return j({ jobs: results });
-    }
-    if (url.pathname === "/api/jobs" && request.method === "POST") {
-      const auth = await authorize(request, env, "researcher");
-      if (auth instanceof Response) return auth;
-      const b = await request.json().catch(() => null) as { job_id?: string; pipeline?: string; input_key?: string; output_key?: string; config_json?: unknown } | null;
-      if (!b?.pipeline?.trim()) return j({ error: "pipeline is required" }, 400);
-      const jobId = b.job_id?.trim() || crypto.randomUUID();
-      const config = typeof b.config_json === "string" ? b.config_json : JSON.stringify(b.config_json ?? {});
-      const r = await env.DB.prepare("INSERT INTO ai_jobs(job_id,pipeline,input_key,output_key,config_json,status) VALUES(?1,?2,?3,?4,?5,'queued')").bind(jobId, b.pipeline.trim(), b.input_key?.trim() || null, b.output_key?.trim() || null, config).run();
-      await audit(env, auth, "job.create", "ai_job", r.meta.last_row_id, { job_id: jobId, pipeline: b.pipeline.trim() });
-      return j({ ok: true, id: r.meta.last_row_id, job_id: jobId }, 201);
-    }
-    if (url.pathname === "/api/jobs/next" && request.method === "GET") {
-      const job = await env.DB.prepare("SELECT id,job_id,pipeline,input_key,output_key,config_json,status,attempts FROM ai_jobs WHERE status='queued' ORDER BY id ASC LIMIT 1").first<{ id: number; job_id: string; pipeline: string; input_key: string | null; output_key: string | null; config_json: string; status: string; attempts: number }>();
-      if (!job) return j({ job: null });
-      await env.DB.prepare("UPDATE ai_jobs SET status='running',attempts=attempts+1,started_at=?1 WHERE id=?2 AND status='queued'").bind(new Date().toISOString(), job.id).run();
-      return j({ job: { ...job, status: "running" } });
-    }
-    if (url.pathname.startsWith("/api/jobs/") && request.method === "POST") {
-      const auth = await authorize(request, env, "researcher");
-      if (auth instanceof Response) return auth;
-      const id = Number(url.pathname.slice("/api/jobs/".length));
-      const b = await request.json().catch(() => null) as { status?: string; error?: string } | null;
-      if (!Number.isFinite(id) || !b?.status) return j({ error: "id and status are required" }, 400);
-      const terminal = b.status === "succeeded" || b.status === "failed";
-      await env.DB.prepare("UPDATE ai_jobs SET status=?1,error=?2,completed_at=?3 WHERE id=?4").bind(b.status, b.error?.trim() || null, terminal ? new Date().toISOString() : null, id).run();
-      await audit(env, auth, "job.status", "ai_job", id, { status: b.status, error: b.error?.trim() || null });
-      return j({ ok: true });
-    }
-    if (url.pathname === "/api/experiments" && request.method === "POST") {
-      const auth = await authorize(request, env, "researcher");
-      if (auth instanceof Response) return auth;
-      const b = await request.json().catch(() => null) as { name?: string; objective?: string; model_name?: string; dataset_id?: number | null; parameters_json?: unknown; metrics_json?: unknown; status?: string } | null;
-      if (!b?.name?.trim() || !b.model_name?.trim()) return j({ error: "name and model_name are required" }, 400);
-      const pj = typeof b.parameters_json === "string" ? b.parameters_json : JSON.stringify(b.parameters_json ?? {});
-      const mj = typeof b.metrics_json === "string" ? b.metrics_json : JSON.stringify(b.metrics_json ?? {});
-      const r = await env.DB.prepare("INSERT INTO experiments(name,objective,model_name,dataset_id,parameters_json,metrics_json,status)VALUES(?1,?2,?3,?4,?5,?6,?7)").bind(b.name.trim(), (b.objective || "regime_classification").trim(), b.model_name.trim(), b.dataset_id ?? null, pj, mj, (b.status || "completed").trim()).run();
-      await audit(env, auth, "experiment.create", "experiment", r.meta.last_row_id, { name: b.name.trim(), model_name: b.model_name.trim() });
-      return j({ id: r.meta.last_row_id, ok: true }, 201);
-    }
-    if (url.pathname === "/api/experiments" && request.method === "GET") {
-      const { results } = await env.DB.prepare("SELECT id,name,objective,model_name,dataset_id,parameters_json,metrics_json,status,created_at FROM experiments ORDER BY id DESC").all();
-      return j({ experiments: results });
-    }
-    if (url.pathname === "/api/research-notes" && request.method === "GET") {
-      const { results } = await env.DB.prepare("SELECT id,title,body,created_at FROM research_notes ORDER BY id DESC").all();
-      return j({ research_notes: results });
-    }
-    if (url.pathname === "/api/research-notes" && request.method === "POST") {
-      const auth = await authorize(request, env, "researcher");
-      if (auth instanceof Response) return auth;
-      const p = await request.json().catch(() => null) as { title?: string; body?: string } | null;
-      if (!p?.title?.trim() || !p.body?.trim()) return j({ error: "title and body are required" }, 400);
-      const r = await env.DB.prepare("INSERT INTO research_notes(title,body)VALUES(?1,?2)").bind(p.title.trim(), p.body.trim()).run();
-      await audit(env, auth, "research_note.create", "research_note", r.meta.last_row_id, { title: p.title.trim() });
-      return j({ id: r.meta.last_row_id, ok: true }, 201);
-    }
-    if (url.pathname === "/api/artifacts" && request.method === "GET") {
-      const listed = await env.ARTIFACTS.list({ limit: 100 });
-      return j({ objects: listed.objects.map((o) => ({ key: o.key, size: o.size, uploaded: o.uploaded })) });
-    }
-    if (url.pathname.startsWith("/api/artifacts/") && request.method === "PUT") {
-      const auth = await authorize(request, env, "researcher");
-      if (auth instanceof Response) return auth;
-      const key = decodeURIComponent(url.pathname.slice("/api/artifacts/".length));
-      if (!key) return j({ error: "key is required" }, 400);
-      await env.ARTIFACTS.put(key, request.body, { httpMetadata: { contentType: request.headers.get("content-type") || "application/octet-stream" } });
-      await audit(env, auth, "artifact.publish", "artifact", key, { key });
-      return j({ ok: true, key }, 201);
-    }
-    if (url.pathname.startsWith("/api/artifacts/") && request.method === "DELETE") {
-      const auth = await authorize(request, env, "admin");
-      if (auth instanceof Response) return auth;
-      const key = decodeURIComponent(url.pathname.slice("/api/artifacts/".length));
-      await env.ARTIFACTS.delete(key);
-      await audit(env, auth, "artifact.delete", "artifact", key, { key });
-      return j({ ok: true, key });
-    }
-    if (url.pathname.startsWith("/api/artifacts/") && request.method === "GET") {
-      const key = decodeURIComponent(url.pathname.slice("/api/artifacts/".length));
-      const obj = await env.ARTIFACTS.get(key);
-      if (!obj) return j({ error: "Artifact not found" }, 404);
-      return new Response(obj.body, { headers: { "content-type": obj.httpMetadata?.contentType || "application/octet-stream", "access-control-allow-origin": "*" } });
-    }
-    if (url.pathname.startsWith("/api/")) return j({ error: "API route not found" }, 404);
-    return env.ASSETS.fetch(request);
-  },
-};
+export default{async fetch(request:Request,env:Env):Promise<Response>{
+ if(request.method==="OPTIONS")return new Response(null,{status:204,headers:H});
+ const url=new URL(request.url);
+ if(url.pathname==="/api/health"){let d1="missing",r2="missing";try{await env.DB.prepare("SELECT 1").first();d1="connected";}catch{d1="error"}try{await env.ARTIFACTS.list({limit:1});r2="connected";}catch{r2="error"}return j({status:d1==="connected"&&r2==="connected"?"ok":"degraded",service:"AURORA-FX AI Signal Evaluation",database:d1,artifacts:r2});}
+ if(url.pathname==="/api/realtime/xauusd"){const timeframe=TIMEFRAMES[url.searchParams.get("timeframe")??"1m"]??"1m",d=await fetchFrame(env,timeframe);return j({symbol:"XAU",currency:"USD",current_price:d.current_price,updated_at:d.updated_at,current_source:d.current_source,chart_source:d.chart_source,timeframe,candles:d.candles,sessionUtc:d.sessionUtc,detectSessionUtc:session(new Date().getUTCHours()).detectSessionUtc,summarizeSeries:d.summarizeSeries,cache_fallback:d.cache_fallback,disclaimer:"Academic real-time observation only; not investment advice or a live trading signal."});}
+ if(url.pathname==="/api/signals/xauusd"){
+  const frames=await Promise.all((["1m","1h","1d","1mo","1y"] as Timeframe[]).map(t=>fetchFrame(env,t))),directions=frames.map(f=>f.summarizeSeries.direction),up=directions.filter(d=>d==="up").length,down=directions.filter(d=>d==="down").length,flat=directions.filter(d=>d==="flat").length;
+  const real=frames.filter(f=>f.candles.length>0).length,quality=real>=3?"REAL_CANDLES":real>0?"LOCAL_POINTS":"LOW_CONFIDENCE",entry=frames.find(f=>f.current_price!==null)?.current_price??null;
+  const confidence=Math.round(Math.max(up,down,flat)/5*100),signal=real<3?"HOLD":up>down&&up>=3?"BUY":down>up&&down>=3?"SELL":"HOLD";
+  const now=Date.now(),cooldownObj=await env.ARTIFACTS.get(COOLDOWN),cooldown=cooldownObj?await cooldownObj.json() as{until:number;signal:string}:null,cooldown_active=!!cooldown&&cooldown.until>now;
+  const result={asset:"XAUUSD",signal:cooldown_active?"HOLD":signal,confidence:real<3?Math.min(confidence,25):confidence,entry_ref:entry,horizon_sec:300,session_utc:session(new Date().getUTCHours()).sessionUtc,cooldown_active,cooldown_until:cooldown?.until??null,quality:{has_real_candles:real>0,real_candle_frames:real,staleness_sec:Math.round((Date.now()-Math.min(...frames.map(f=>f.updated_at?Date.parse(f.updated_at):Date.now())))/1000),source_quality:quality},frames:frames.map(f=>({timeframe:f.timeframe,current_price:f.current_price,current_source:f.current_source,changePct:f.summarizeSeries.changePct,rangeAbs:f.summarizeSeries.rangeAbs,rangePct:f.summarizeSeries.rangePct,atrLike:f.summarizeSeries.atrLike,pace:f.summarizeSeries.pace,direction:f.summarizeSeries.direction,has_real_candles:f.candles.length>0,sessionUtc:f.sessionUtc,candles:f.candles})),alignment_score:Math.round(Math.max(up,down,flat)/5*100),disclaimer:"Paper/Research Evaluation only; no live trading."};
+  if(!cooldown_active&&signal!=="HOLD"&&entry!==null){const ledger=await readLedger(env),id=crypto.randomUUID(),row:LedgerSignal={id,created_at:new Date().toISOString(),status:"OPEN",signal,confidence:result.confidence,entry_ref:entry,exit_ref:null,pnl_pct:null,outcome:null,horizon_sec:300,session_utc:result.session_utc,source_quality:quality,data_quality:{has_real_candles:real>0,staleness_sec:result.quality.staleness_sec}};ledger.unshift(row);await writeLedger(env,ledger.slice(0,500));await writeD1(env,row);await env.ARTIFACTS.put(COOLDOWN,JSON.stringify({until:now+300000,signal}),{httpMetadata:{contentType:"application/json"}});}
+  return j(result);
+ }
+ if(url.pathname==="/api/signals/summary"){const ledger=await readLedger(env);return j({metrics:metrics(ledger),ledger:ledger.slice(0,100),disclaimer:"Paper/Research Evaluation only; no live trading."});}
+ if(url.pathname==="/api/signals/evaluate"&&request.method==="POST"){
+  const body=await request.json().catch(()=>null) as{exit_ref?:number;deadbandPct?:number}|null,exitRef=body?.exit_ref,deadband=body?.deadbandPct??.05;if(typeof exitRef!=="number")return j({error:"exit_ref required"},400);
+  const ledger=await evaluateOpen(env,exitRef,deadband);return j({metrics:metrics(ledger),evaluated:ledger.filter(x=>x.status==="EVALUATED").length});
+ }
+ if(url.pathname.startsWith("/api/"))return j({error:"API route not found"},404);
+ return env.ASSETS.fetch(request);
+},async scheduled(_event:unknown,env:Env,ctx:ExecutionContext){ctx.waitUntil((async()=>{try{const r=await fetch("https://api.gold-api.com/price/XAU",{signal:AbortSignal.timeout(8000)});if(r.ok){const d=await r.json() as{price?:number};if(typeof d.price==="number")await evaluateOpen(env,d.price,.05);}}catch{}})());}};
