@@ -89,3 +89,44 @@ th, td {
   align-items: center;
   gap: 12px;
 }
+
+/* Chống cắt chữ bảng & khung xem trước JSON */
+.table-wrap,
+.experiments-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.model-cell {
+  max-width: 240px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.artifact-preview,
+pre {
+  max-width: 100%;
+  overflow-x: auto;
+  white-space: pre;
+}
+
+.table-wrap,
+.experiments-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.model-cell {
+  max-width: 240px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.artifact-preview,
+pre {
+  max-width: 100%;
+  overflow-x: auto;
+  white-space: pre;
+}
