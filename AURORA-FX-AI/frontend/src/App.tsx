@@ -1,3 +1,4 @@
+import { VI_LABELS } from "./i18n";
 import { useEffect, useMemo, useState } from "react";
 
 interface Summary {
@@ -173,7 +174,7 @@ export default function App() {
     <div className="lab-shell">
       <header className="lab-header">
         <div>
-          <h1>AURORA-FX AI | Research Lab</h1>
+          <h1>{VI_LABELS.brandTitle}</h1>
           <p className="muted">
             {summary?.disclaimer ?? "Research output only; not investment advice or a live trading signal."}
           </p>
@@ -187,21 +188,21 @@ export default function App() {
 
       <section className="kpi-grid">
         <div className="card">
-          <div className="muted small">Asset / Mode</div>
+          <div className="muted small">{VI_LABELS.assetMode}</div>
           <div className="mono">
             {summary?.asset ?? "XAUUSD"} · {summary?.mode ?? "historical_research"}
           </div>
         </div>
         <div className="card">
-          <div className="muted small">Datasets (D1)</div>
+          <div className="muted small">{VI_LABELS.datasetsD1}</div>
           <strong>{summary?.counts.datasets ?? datasets.length}</strong>
         </div>
         <div className="card">
-          <div className="muted small">Experiments (D1)</div>
+          <div className="muted small">{VI_LABELS.experimentsD1}</div>
           <strong>{summary?.counts.experiments ?? experiments.length}</strong>
         </div>
         <div className="card">
-          <div className="muted small">Notes / R2 Objects</div>
+          <div className="muted small">{VI_LABELS.notesR2}</div>
           <strong>
             {summary?.counts.research_notes ?? notes.length} / {artifacts.length}
           </strong>
@@ -225,7 +226,7 @@ export default function App() {
         <div className="stack">
           {showDatasets && (
             <section className="panel">
-              <h2>Datasets (D1)</h2>
+              <h2>{VI_LABELS.datasetsD1}</h2>
               <div className="table-wrap">
                 <table>
                   <colgroup>
@@ -259,7 +260,7 @@ export default function App() {
 
           {showExperiments && (
             <section className="panel">
-              <h2>Experiments (D1)</h2>
+              <h2>{VI_LABELS.experimentsD1}</h2>
               <div className="table-wrap">
                 <table>
                   <colgroup>
@@ -303,7 +304,7 @@ export default function App() {
         <div className="stack">
           {showArtifacts && (
             <section className="panel">
-              <h2>R2 Artifacts</h2>
+              <h2>{VI_LABELS.artifactsTitle}</h2>
               <ul className="artifact-list">
                 {artifacts.map((a) => (
                   <li key={a.key}>
@@ -329,12 +330,12 @@ export default function App() {
 
           {showNotes && (
             <section className="panel">
-              <h2>Research Notes (D1)</h2>
+              <h2>{VI_LABELS.notes.heading}</h2>
               <form onSubmit={(e) => void handleSaveNote(e)} className="note-form">
                 <input
                   value={noteTitle}
                   onChange={(e) => setNoteTitle(e.target.value)}
-                  placeholder="Note title"
+                  placeholder={VI_LABELS.notes.titlePlaceholder}
                 />
                 <textarea
                   value={noteBody}
