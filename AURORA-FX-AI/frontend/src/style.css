@@ -38,3 +38,11 @@ th,td{text-align:left;padding:8px;border-bottom:1px solid #222b36;vertical-align
 .note-form{display:flex;flex-direction:column;gap:8px;margin-bottom:14px}
 .note-form input,.note-form textarea{background:#0b0f14;color:#e6edf3;border:1px solid #2b3645;border-radius:8px;padding:8px}
 .alert{background:#3b1418;border:1px solid #9e1b24;padding:10px 12px;border-radius:8px;margin-bottom:14px}
+
+html,body,#root{max-width:100%;overflow-x:hidden}
+.lab-shell,.grid-2,.panel,.table-wrap{min-width:0;max-width:100%}
+.table-wrap{overflow-x:auto}
+table{table-layout:fixed;width:100%}
+th,td{overflow-wrap:anywhere;word-break:break-word}
+.metric-badges{display:flex;flex-wrap:wrap;gap:4px}
+.metric-badge{background:#182230;border:1px solid #2e3d52;border-radius:6px;padding:2px 6px;font-size:0.78rem;font-family:ui-monospace,SFMono-Regular,monospace}
