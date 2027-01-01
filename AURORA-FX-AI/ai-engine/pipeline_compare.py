@@ -61,6 +61,7 @@ def run(inp, out):
     return rep
 
 def log_experiment_d1(api_base, rep, artifact_key):
+    import requests
     payload = {
         "name": f"Compare {rep['dataset']} ({rep['rows_used']} rows)",
         "objective": "multi_model_benchmark",
@@ -75,18 +76,16 @@ def log_experiment_d1(api_base, rep, artifact_key):
         }),
         "status": "completed",
     }
-    req = urllib.request.Request(
-        f"{api_base.rstrip('/')}/api/experiments",
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"content-type": "application/json"},
-        method="POST",
-    )
     try:
-        with urllib.request.urlopen(req, timeout=15) as r:
-            print(f"D1_LOG -> {r.status}")
-    except urllib.error.HTTPError as e:
-        print(f"D1_LOG_ERR -> {e.code} {e.read().decode('utf-8', 'ignore')}")
-
+        r = requests.post(
+            f"{api_base.rstrip('/')}/api/experiments",
+            json=payload,
+            headers={"content-type": "application/json", "user-agent": "Mozilla/5.0"},
+            timeout=15,
+        )
+        print(f"D1_LOG -> {r.status_code}" if r.ok else f"D1_LOG_ERR -> {r.status_code} {r.text[:200]}")
+    except requests.RequestException as e:
+        print(f"D1_LOG_ERR -> {e}")
 if __name__ == "__main__":
     a = argparse.ArgumentParser()
     a.add_argument("--input", required=True)
