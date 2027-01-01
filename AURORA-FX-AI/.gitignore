@@ -1,0 +1,9 @@
+node_modules/
+dist/
+*.tsbuildinfo
+.dev.vars
+.wrangler/
+.vscode/
+__pycache__/
+*.py[cod]
+.pytest_cache/
