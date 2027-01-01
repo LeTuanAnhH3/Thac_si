@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 interface Summary {
   asset: string;
@@ -7,198 +7,355 @@ interface Summary {
   counts: { datasets: number; experiments: number; research_notes: number };
   disclaimer: string;
 }
-interface Dataset {
-  id: number; name: string; asset: string; timeframe: string;
-  source_name: string | null; license_note: string | null; rows_count: number; created_at: string;
+
+interface DatasetRow {
+  id: number;
+  name: string;
+  asset: string;
+  timeframe: string;
+  source_name: string | null;
+  license_note: string | null;
+  rows_count: number;
+  created_at: string;
 }
-interface Experiment {
-  id: number; name: string; objective: string; model_name: string | null;
-  dataset_id: number | null; parameters_json: string | null; metrics_json: string | null;
-  status: string; created_at: string;
+
+interface ExperimentRow {
+  id: number;
+  name: string;
+  objective: string;
+  model_name: string | null;
+  dataset_id: number | null;
+  parameters_json: string | null;
+  metrics_json: string | null;
+  status: string;
+  created_at: string;
 }
+
 interface ResearchNote {
-  id: number; title: string; body: string; created_at: string;
-}
-interface ArtifactObj {
-  key: string; size: number; uploaded: string;
+  id: number;
+  title: string;
+  body: string;
+  created_at: string;
 }
 
-const MODULE_LABELS: Record<string, string> = {
-  research_dashboard: "Research Dashboard",
-  market_data: "Market Data (XAUUSD)",
-  ai_laboratory: "AI Laboratory",
-  explainable_ai: "Explainable AI",
-  risk_analytics: "Risk Analytics",
-  anomaly_detection: "Anomaly Detection",
-  model_evaluation: "Model Evaluation",
-  research_center: "Research Center",
-};
+interface ArtifactObject {
+  key: string;
+  size: number;
+  uploaded: string;
+}
 
-export function App() {
-  const [activeTab, setActiveTab] = useState("research_dashboard");
+const TABS = [
+  { id: "research_dashboard", label: "Research Dashboard" },
+  { id: "market_data", label: "Market Data (XAUUSD)" },
+  { id: "ai_laboratory", label: "AI Laboratory" },
+  { id: "explainable_ai", label: "Explainable AI" },
+  { id: "risk_analytics", label: "Risk Analytics" },
+  { id: "anomaly_detection", label: "Anomaly Detection" },
+  { id: "model_evaluation", label: "Model Evaluation" },
+  { id: "research_center", label: "Research Center" },
+] as const;
+
+type TabId = (typeof TABS)[number]["id"];
+
+function parseMetrics(raw: string | null): [string, string][] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    return Object.entries(parsed).map(([k, v]) => [k, String(v)]);
+  } catch {
+    return [["raw", raw]];
+  }
+}
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState<TabId>("research_dashboard");
   const [summary, setSummary] = useState<Summary | null>(null);
-  const [datasets, setDatasets] = useState<Dataset[]>([]);
-  const [experiments, setExperiments] = useState<Experiment[]>([]);
+  const [datasets, setDatasets] = useState<DatasetRow[]>([]);
+  const [experiments, setExperiments] = useState<ExperimentRow[]>([]);
   const [notes, setNotes] = useState<ResearchNote[]>([]);
-  const [artifacts, setArtifacts] = useState<ArtifactObj[]>([]);
-  const [selectedKey, setSelectedKey] = useState<string>("");
-  const [artifactPreview, setArtifactPreview] = useState<string>("");
-  const [title, setTitle] = useState("");
-  const [body, setBody] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
+  const [artifacts, setArtifacts] = useState<ArtifactObject[]>([]);
+  const [selectedArtifact, setSelectedArtifact] = useState<string | null>(null);
+  const [artifactContent, setArtifactContent] = useState<string>("");
+  const [noteTitle, setNoteTitle] = useState("");
+  const [noteBody, setNoteBody] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
   async function loadAll() {
-    setError("");
+    setLoading(true);
+    setStatusMsg(null);
     try {
-      const [sRes, dRes, eRes, nRes, aRes] = await Promise.all([
+      const [sumRes, dsRes, expRes, noteRes, artRes] = await Promise.all([
         fetch("/api/research/summary"),
         fetch("/api/datasets"),
         fetch("/api/experiments"),
         fetch("/api/research-notes"),
         fetch("/api/artifacts"),
       ]);
-      if (!sRes.ok || !dRes.ok || !eRes.ok || !nRes.ok || !aRes.ok) {
-        throw new Error("Failed to load one or more API endpoints");
-      }
-      const [s, d, e, n, a] = await Promise.all([
-        sRes.json(), dRes.json(), eRes.json(), nRes.json(), aRes.json(),
+      const [sumData, dsData, expData, noteData, artData] = await Promise.all([
+        sumRes.json(),
+        dsRes.json(),
+        expRes.json(),
+        noteRes.json(),
+        artRes.json(),
       ]);
-      setSummary(s);
-      setDatasets(d.datasets ?? []);
-      setExperiments(e.experiments ?? []);
-      setNotes(n.research_notes ?? []);
-      setArtifacts(a.objects ?? []);
+      setSummary(sumData);
+      setDatasets(dsData.datasets ?? []);
+      setExperiments(expData.experiments ?? []);
+      setNotes(noteData.research_notes ?? []);
+      setArtifacts(artData.objects ?? []);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unknown error");
+      setStatusMsg(err instanceof Error ? err.message : "Failed to load research data");
+    } finally {
+      setLoading(false);
     }
   }
 
   async function viewArtifact(key: string) {
-    setSelectedKey(key);
-    setArtifactPreview("Loading...");
+    setSelectedArtifact(key);
+    setArtifactContent("Loading...");
     try {
-      const res = await fetch("/api/artifacts/" + key.split("/").map(encodeURIComponent).join("/"));
+      const res = await fetch(`/api/artifacts/${encodeURIComponent(key)}`);
       const text = await res.text();
       try {
-        setArtifactPreview(JSON.stringify(JSON.parse(text), null, 2));
+        setArtifactContent(JSON.stringify(JSON.parse(text), null, 2));
       } catch {
-        setArtifactPreview(text);
+        setArtifactContent(text);
       }
     } catch {
-      setArtifactPreview("Failed to fetch artifact.");
+      setArtifactContent("Failed to read artifact");
     }
   }
 
-  async function handleAddNote(e: React.FormEvent) {
+  async function handleSaveNote(e: React.FormEvent) {
     e.preventDefault();
-    if (!title.trim() || !body.trim()) return;
-    setSaving(true);
-    setError("");
-    try {
-      const res = await fetch("/api/research-notes", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ title: title.trim(), body: body.trim() }),
-      });
-      if (!res.ok) throw new Error("Failed to save note");
-      setTitle("");
-      setBody("");
+    if (!noteTitle.trim() || !noteBody.trim()) return;
+    const res = await fetch("/api/research-notes", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ title: noteTitle.trim(), body: noteBody.trim() }),
+    });
+    if (res.ok) {
+      setNoteTitle("");
+      setNoteBody("");
       await loadAll();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Save failed");
-    } finally {
-      setSaving(false);
+    } else {
+      setStatusMsg("Failed to save note");
     }
   }
 
   useEffect(() => {
-    loadAll();
+    void loadAll();
   }, []);
 
-  const modules = summary?.modules ?? Object.keys(MODULE_LABELS);
+  const filteredExperiments = useMemo(() => {
+    if (activeTab === "anomaly_detection") {
+      return experiments.filter((e) => e.objective.includes("anomaly"));
+    }
+    if (activeTab === "explainable_ai") {
+      return experiments.filter((e) => (e.model_name ?? "").toLowerCase().includes("shap"));
+    }
+    if (activeTab === "ai_laboratory" || activeTab === "model_evaluation") {
+      return experiments.filter((e) => e.objective.includes("regime") || e.objective.includes("classification"));
+    }
+    return experiments;
+  }, [activeTab, experiments]);
+
+  const showDatasets =
+    activeTab === "research_dashboard" || activeTab === "market_data" || activeTab === "risk_analytics";
+  const showExperiments = activeTab !== "market_data" && activeTab !== "research_center";
+  const showArtifacts =
+    activeTab === "research_dashboard" || activeTab === "model_evaluation" || activeTab === "research_center";
+  const showNotes =
+    activeTab === "research_dashboard" || activeTab === "research_center" || activeTab === "explainable_ai";
 
   return (
     <div className="lab-shell">
       <header className="lab-header">
         <div>
           <h1>AURORA-FX AI | Research Lab</h1>
-          <p className="muted">{summary?.disclaimer ?? "Research output only; not investment advice or a live trading signal."}</p>
+          <p className="muted">
+            {summary?.disclaimer ?? "Research output only; not investment advice or a live trading signal."}
+          </p>
         </div>
-        <button className="btn" onClick={loadAll}>Refresh D1 &amp; R2</button>
+        <button type="button" onClick={() => void loadAll()} disabled={loading}>
+          {loading ? "Refreshing..." : "Refresh D1 & R2"}
+        </button>
       </header>
 
-      {error && <div className="alert">{error}</div>}
+      {statusMsg && <div className="card small">{statusMsg}</div>}
 
       <section className="kpi-grid">
-        <div className="card"><span>Asset / Mode</span><strong>{summary?.asset ?? "XAUUSD"} · {summary?.mode ?? "historical_research"}</strong></div>
-        <div className="card"><span>Datasets (D1)</span><strong>{summary?.counts.datasets ?? datasets.length}</strong></div>
-        <div className="card"><span>Experiments (D1)</span><strong>{summary?.counts.experiments ?? experiments.length}</strong></div>
-        <div className="card"><span>Notes / R2 Objects</span><strong>{(summary?.counts.research_notes ?? notes.length)} / {artifacts.length}</strong></div>
+        <div className="card">
+          <div className="muted small">Asset / Mode</div>
+          <div className="mono">
+            {summary?.asset ?? "XAUUSD"} · {summary?.mode ?? "historical_research"}
+          </div>
+        </div>
+        <div className="card">
+          <div className="muted small">Datasets (D1)</div>
+          <strong>{summary?.counts.datasets ?? datasets.length}</strong>
+        </div>
+        <div className="card">
+          <div className="muted small">Experiments (D1)</div>
+          <strong>{summary?.counts.experiments ?? experiments.length}</strong>
+        </div>
+        <div className="card">
+          <div className="muted small">Notes / R2 Objects</div>
+          <strong>
+            {summary?.counts.research_notes ?? notes.length} / {artifacts.length}
+          </strong>
+        </div>
       </section>
 
-      <nav id="modules" className="tabs">
-        {modules.map((m) => (
-          <button key={m} className={activeTab === m ? "tab active" : "tab"} onClick={() => setActiveTab(m)}>
-            {MODULE_LABELS[m] ?? m}
+      <nav className="tab-bar" aria-label="Research modules">
+        {TABS.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            className={activeTab === t.id ? "tab active" : "tab"}
+            onClick={() => setActiveTab(t.id)}
+          >
+            {t.label}
           </button>
         ))}
       </nav>
 
       <main className="grid-2">
-        <section className="panel">
-          <h2>Datasets (D1)</h2>
-          <table>
-            <thead><tr><th>Name</th><th>TF</th><th>Rows</th><th>Source</th></tr></thead>
-            <tbody>
-              {datasets.map((d) => (
-                <tr key={d.id}><td>{d.name}</td><td>{d.timeframe}</td><td>{d.rows_count.toLocaleString()}</td><td>{d.source_name ?? "-"}</td></tr>
-              ))}
-            </tbody>
-          </table>
-
-          <h2 className="mt">Experiments (D1)</h2>
-          <table>
-            <thead><tr><th>Name</th><th>Model</th><th>Metrics</th><th>Status</th></tr></thead>
-            <tbody>
-              {experiments.map((ex) => (
-                <tr key={ex.id}><td>{ex.name}</td><td>{ex.model_name ?? "-"}</td><td className="mono">{ex.metrics_json ?? "-"}</td><td>{ex.status}</td></tr>
-              ))}
-            </tbody>
-          </table>
-        </section>
-
-        <section className="panel">
-          <h2>R2 Artifacts</h2>
-          <ul className="list">
-            {artifacts.map((obj) => (
-              <li key={obj.key}>
-                <button className="link-btn" onClick={() => viewArtifact(obj.key)}>{obj.key}</button>
-                <span className="muted">{obj.size} B</span>
-              </li>
-            ))}
-          </ul>
-          {selectedKey && (
-            <div className="preview">
-              <div className="mono small">{selectedKey}</div>
-              <pre>{artifactPreview}</pre>
-            </div>
+        <div className="stack">
+          {showDatasets && (
+            <section className="panel">
+              <h2>Datasets (D1)</h2>
+              <div className="table-wrap">
+                <table>
+                  <colgroup>
+                    <col style={{ width: "36%" }} />
+                    <col style={{ width: "12%" }} />
+                    <col style={{ width: "16%" }} />
+                    <col style={{ width: "36%" }} />
+                  </colgroup>
+                  <thead>
+                    <tr>
+                      <th>Name</th>
+                      <th>TF</th>
+                      <th>Rows</th>
+                      <th>Source</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {datasets.map((d) => (
+                      <tr key={d.id}>
+                        <td className="mono nowrap-cell">{d.name}</td>
+                        <td>{d.timeframe}</td>
+                        <td>{d.rows_count.toLocaleString()}</td>
+                        <td>{d.source_name ?? "—"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
           )}
 
-          <h2 className="mt">Research Notes (D1)</h2>
-          <form onSubmit={handleAddNote} className="note-form">
-            <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Note title" required />
-            <textarea value={body} onChange={(e) => setBody(e.target.value)} placeholder="Observation or checklist..." rows={3} required />
-            <button className="btn" type="submit" disabled={saving}>{saving ? "Saving..." : "Save Note"}</button>
-          </form>
-          <ul className="notes">
-            {notes.map((n) => (
-              <li key={n.id}><strong>{n.title}</strong><p>{n.body}</p></li>
-            ))}
-          </ul>
-        </section>
+          {showExperiments && (
+            <section className="panel">
+              <h2>Experiments (D1)</h2>
+              <div className="table-wrap">
+                <table>
+                  <colgroup>
+                    <col style={{ width: "26%" }} />
+                    <col style={{ width: "20%" }} />
+                    <col style={{ width: "38%" }} />
+                    <col style={{ width: "16%" }} />
+                  </colgroup>
+                  <thead>
+                    <tr>
+                      <th>Name</th>
+                      <th>Model</th>
+                      <th>Metrics</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredExperiments.map((e) => (
+                      <tr key={e.id}>
+                        <td>{e.name}</td>
+                        <td className="mono">{e.model_name ?? "—"}</td>
+                        <td>
+                          <div className="metric-badges">
+                            {parseMetrics(e.metrics_json).map(([k, v]) => (
+                              <span key={k} className="metric-badge">
+                                {k}: {v}
+                              </span>
+                            ))}
+                          </div>
+                        </td>
+                        <td>{e.status}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
+        </div>
+
+        <div className="stack">
+          {showArtifacts && (
+            <section className="panel">
+              <h2>R2 Artifacts</h2>
+              <ul className="artifact-list">
+                {artifacts.map((a) => (
+                  <li key={a.key}>
+                    <button
+                      type="button"
+                      className={selectedArtifact === a.key ? "link-btn active" : "link-btn"}
+                      onClick={() => void viewArtifact(a.key)}
+                    >
+                      {a.key}
+                    </button>
+                    <span className="muted small mono">{a.size} B</span>
+                  </li>
+                ))}
+              </ul>
+              {selectedArtifact && (
+                <div className="artifact-preview">
+                  <div className="muted small mono">{selectedArtifact}</div>
+                  <pre>{artifactContent}</pre>
+                </div>
+              )}
+            </section>
+          )}
+
+          {showNotes && (
+            <section className="panel">
+              <h2>Research Notes (D1)</h2>
+              <form onSubmit={(e) => void handleSaveNote(e)} className="note-form">
+                <input
+                  value={noteTitle}
+                  onChange={(e) => setNoteTitle(e.target.value)}
+                  placeholder="Note title"
+                />
+                <textarea
+                  value={noteBody}
+                  onChange={(e) => setNoteBody(e.target.value)}
+                  placeholder="Observation or checklist..."
+                  rows={3}
+                />
+                <button type="submit">Save Note</button>
+              </form>
+              <ul className="note-list">
+                {notes.map((n) => (
+                  <li key={n.id}>
+                    <strong>{n.title}</strong>
+                    <p className="muted small">{n.body}</p>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+        </div>
       </main>
     </div>
   );
 }
-export default App;
