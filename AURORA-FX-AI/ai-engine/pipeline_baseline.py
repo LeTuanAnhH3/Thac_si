@@ -1,0 +1,34 @@
+import argparse, json
+from pathlib import Path
+import pandas as pd
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import accuracy_score, f1_score
+from sklearn.preprocessing import StandardScaler
+
+def run(inp, out):
+    df=pd.read_csv(inp)
+    df.columns=[c.strip().lower() for c in df.columns]
+    for col in ("open","high","low","close"): df[col]=pd.to_numeric(df[col],errors="coerce")
+    df=df.dropna(subset=["open","high","low","close"]).reset_index(drop=True)
+    df=df[df["high"]>=df["low"]].reset_index(drop=True)
+    df["return_1"]=df["close"].pct_change()
+    df["range_pct"]=(df["high"]-df["low"])/df["close"]
+    df["body_pct"]=(df["close"]-df["open"])/df["close"]
+    df["rolling_vol_5"]=df["return_1"].rolling(5).std()
+    df["rolling_ma_5_gap"]=df["close"]/df["close"].rolling(5).mean()-1.0
+    df["target"]=(df["close"].shift(-1)>df["close"]).astype(int)
+    df=df.dropna().reset_index(drop=True)
+    feats=["return_1","range_pct","body_pct","rolling_vol_5","rolling_ma_5_gap"]
+    sp=max(int(len(df)*0.7),1)
+    tr,te=df.iloc[:sp],df.iloc[sp:]
+    sc=StandardScaler()
+    Xtr,Xte=sc.fit_transform(tr[feats]),sc.transform(te[feats])
+    ytr,yte=tr["target"].values,te["target"].values
+    m=LogisticRegression(random_state=42).fit(Xtr,ytr)
+    pr=m.predict(Xte)
+    rep={"model":"LogisticRegression_ChronologicalBaseline","dataset":Path(inp).name,"rows_used":int(len(df)),"train_rows":int(len(tr)),"test_rows":int(len(te)),"features":feats,"metrics_out_of_sample":{"accuracy":round(float(accuracy_score(yte,pr)),4),"macro_f1":round(float(f1_score(yte,pr,average="macro",zero_division=0)),4)},"disclaimer":"Historical research sample only; not a trading signal."}
+    o=Path(out); o.parent.mkdir(parents=True,exist_ok=True); o.write_text(json.dumps(rep,indent=2),encoding="utf-8")
+    print(json.dumps(rep,indent=2))
+
+if __name__=="__main__":
+    a=argparse.ArgumentParser(); a.add_argument("--input",required=True); a.add_argument("--output",required=True); args=a.parse_args(); run(args.input,args.output)
