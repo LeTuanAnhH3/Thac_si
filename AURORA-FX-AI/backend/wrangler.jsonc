@@ -1,3 +1,4 @@
+
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "aurora-fx-api",
@@ -12,7 +13,7 @@
     {
       "binding": "DB",
       "database_name": "aurora_fx_db",
-      "database_id": "REPLACE_WITH_D1_DATABASE_ID"
+      "database_id": "32464471-09b1-4ebd-b724-09da77fb662d"
     }
   ]
 }
