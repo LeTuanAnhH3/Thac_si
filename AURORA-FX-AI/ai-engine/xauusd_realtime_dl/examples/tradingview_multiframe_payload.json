@@ -1,0 +1,7 @@
+{
+  "frames": [
+    {"timeframe":"1m","candles":[{"timestamp":1796101200,"open":3667.70,"high":3669.30,"low":3652.80,"close":3659.50,"volume":0},{"timestamp":1796101260,"open":3659.50,"high":3661.20,"low":3658.10,"close":3660.40,"volume":12}]},
+    {"timeframe":"5m","candles":[{"timestamp":1796101200,"open":3667.70,"high":3669.30,"low":3652.80,"close":3659.50,"volume":0}]},
+    {"timeframe":"1h","candles":[{"timestamp":1796101200,"open":3667.70,"high":3677.20,"low":3652.80,"close":3676.20,"volume":4017}]}
+  ]
+}
