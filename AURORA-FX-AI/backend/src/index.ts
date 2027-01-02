@@ -43,6 +43,11 @@ async function fetchYahoo(tf:Timeframe):Promise<Candle[]>{
  }
  return [];
 }
+async function loadSource(env:Env,tf:Timeframe):Promise<Candle[]>{
+ try{const h=await env.ARTIFACTS.get(historyKey(tf));if(h){const data=await h.json() as{candles?:Candle[]};const cs=cleanCandles(Array.isArray(data.candles)?data.candles:[]);if(cs.length)return cs}}catch{}
+ try{const tv=await env.ARTIFACTS.get(`ingest/tradingview/${tf}.json`);if(tv){const data=await tv.json() as{candles?:Candle[];candle?:Candle};const incoming=Array.isArray(data.candles)?data.candles:data.candle?[data.candle]:[];const cs=cleanCandles(incoming);if(cs.length)return cs}}catch{}
+ return fetchYahoo(tf);
+}
 async function fetchFrame(env:Env,tf:Timeframe):Promise<FrameData>{
  const cacheKey=`realtime/xauusd/${tf}.json`;let currentPrice:null|number=null,updatedAt:null|string=null,currentSource="unavailable";
  try{const r=await fetch("https://api.gold-api.com/price/XAU",{signal:AbortSignal.timeout(8000)});if(r.ok){const d=await r.json() as{price?:number;updatedAt?:string};if(valid(d.price)){currentPrice=d.price;updatedAt=d.updatedAt??null;currentSource="GoldAPI XAU"}}}catch{}
@@ -51,8 +56,8 @@ async function fetchFrame(env:Env,tf:Timeframe):Promise<FrameData>{
  let candles=await fetchYahoo(tf),state:"REAL_CANDLE"| "RESAMPLED"| "LOCAL_POINTS"=candles.length?"REAL_CANDLE":"LOCAL_POINTS",chartSource=candles.length?"Yahoo GC=F":"unavailable";
  try{const hist=await env.ARTIFACTS.get(historyKey(tf));if(hist){const h=await hist.json() as{candles?:Candle[]};const hc=cleanCandles(Array.isArray(h.candles)?h.candles:[]);if(hc.length){const map=new Map(candles.map(c=>[c.timestamp,c]));hc.forEach(c=>map.set(c.timestamp,c));candles=[...map.values()].sort((a,b)=>a.timestamp-b.timestamp);state="REAL_CANDLE";chartSource="Stored history"}}}catch{}
  try{const tv=await env.ARTIFACTS.get(`ingest/tradingview/${tf}.json`);if(tv){const ingest=await tv.json() as{candles?:Candle[];candle?:Candle};const incoming=Array.isArray(ingest.candles)?ingest.candles:ingest.candle?[ingest.candle]:[];const validIncoming=cleanCandles(incoming);if(validIncoming.length){const map=new Map(candles.map(c=>[c.timestamp,c]));validIncoming.forEach(c=>map.set(c.timestamp,c));candles=[...map.values()].sort((a,b)=>a.timestamp-b.timestamp);state="REAL_CANDLE";chartSource="TradingView webhook + Yahoo"}}}catch{}
- if(!candles.length&&tf!== "1m"){let source:Candle[]=[];const sourceFrames:Timeframe[]=tf==="1w"?["1d","1h","1m"]:tf==="2h"||tf==="4h"?["1h","1m"]:["1m"];for(const sourceTf of sourceFrames){try{const h=await env.ARTIFACTS.get(historyKey(sourceTf));if(h){const data=await h.json() as{candles?:Candle[]};source=cleanCandles(Array.isArray(data.candles)?data.candles:[]);if(source.length)break}}catch{}}candles=resample(source,tf);if(candles.length){state="RESAMPLED";chartSource="Resampled history"}}
- if(!candles.length&&tf=== "1y"){let source:Candle[]=[];for(const sourceTf of (["1w","1d","1m"] as Timeframe[])){try{const h=await env.ARTIFACTS.get(historyKey(sourceTf));if(h){const data=await h.json() as{candles?:Candle[]};source=cleanCandles(Array.isArray(data.candles)?data.candles:[]);if(source.length)break}}catch{}}candles=resample(source,"1y");if(candles.length){state="RESAMPLED";chartSource="Resampled history"}}
+ if(!candles.length&&tf!== "1m"){let source:Candle[]=[];const sourceFrames:Timeframe[]=tf==="1w"?["1d","1h","1m"]:tf==="2h"||tf==="4h"?["1h","1m"]:["1m"];for(const sourceTf of sourceFrames){source=await loadSource(env,sourceTf);if(source.length)break}candles=resample(source,tf);if(candles.length){state="RESAMPLED";chartSource="Resampled history"}}
+ if(!candles.length&&tf=== "1y"){let source:Candle[]=[];for(const sourceTf of (["1w","1d","1m"] as Timeframe[])){source=await loadSource(env,sourceTf);if(source.length)break}candles=resample(source,"1y");if(candles.length){state="RESAMPLED";chartSource="Resampled history"}}
  if(!candles.length&&cached){try{const snap=await cached.json() as FrameData;const cs=cleanCandles(snap.candles??[]);if(cs.length){candles=cs;state=snap.data_state==="REAL_CANDLE"?"REAL_CANDLE":"RESAMPLED";chartSource=snap.chart_source;}}catch{}}
  const age=updatedAt?Math.round((Date.now()-Date.parse(updatedAt))/1000):9999;
  const status=marketStatus();
