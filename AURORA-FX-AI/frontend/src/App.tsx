@@ -1,6 +1,6 @@
 import { RealtimeMatrixTab } from "./components/RealtimeMatrixTab";
 import { ChartAnalystDrawer } from "./components/ChartAnalystDrawer";
-import { Component, useEffect, useState, type ErrorInfo, type ReactNode } from "react";
+import { Component, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from "react";
 
 const refresh = () => window.dispatchEvent(new Event("aurora-refresh"));
 const tabs = [
@@ -22,20 +22,25 @@ function App() {
   const [liveError, setLiveError] = useState(false);
   const [riskConfig, setRiskConfig] = useState<any>(null);
   const [analystOpen,setAnalystOpen]=useState(false);
+  const lastLive=useRef<any>(null);
   useEffect(() => {
     let active = true;
     const load = async () => {
+      const controller=new AbortController();
+      const timeout=window.setTimeout(()=>controller.abort(),20000);
       try {
-        const r = await fetch("/api/live/snapshot");
+        const r = await fetch("/api/live/snapshot",{signal:controller.signal});
         if (!r.ok) throw new Error();
         const data = await r.json();
-        if (active) { setLive(data && typeof data==="object" ? data : null); setLiveError(false); }
+        if (active && data && typeof data==="object") { lastLive.current=data; setLive(data); setLiveError(false); }
       } catch {
-        if (active) setLiveError(true);
+        if (active) setLiveError(!lastLive.current);
+      } finally {
+        window.clearTimeout(timeout);
       }
 
     };
-    const loadRisk=async()=>{try{const r=await fetch("/api/risk/config");if(r.ok)setRiskConfig(await r.json())}catch{}};
+    const loadRisk=async()=>{try{const r=await fetch("/api/risk/config",{signal:AbortSignal.timeout(10000)});if(r.ok)setRiskConfig(await r.json())}catch{}};
     void load();void loadRisk();
     const timer = window.setInterval(() => void load(), 5000);
     const refresh = () => void load();

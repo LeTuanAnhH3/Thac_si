@@ -126,41 +126,12 @@ export function RealtimeMatrixTab({ live, liveError, riskConfig, onRiskSaved }: 
   const [riskMessage,setRiskMessage]=useState("");
   useEffect(()=>{if(riskConfig&&typeof riskConfig==="object")setRisk(riskConfig)},[riskConfig]);
   const saveRisk=async()=>{try{const r=await fetch("/api/risk/config",{method:"POST",headers:{ "content-type":"application/json"},body:JSON.stringify(risk)});if(!r.ok)throw new Error();const saved=await r.json();setRisk(saved);onRiskSaved?.(saved);setRiskMessage("Đã lưu Risk Config.")}catch{setRiskMessage("Không lưu được Risk Config.")}}
-  const load = async () => {
-    try {
-      const [sr, sm] = await Promise.all([fetch("/api/signals/xauusd"), fetch("/api/signals/summary")]);
-      if (!sr.ok || !sm.ok) throw new Error();
-      const s = await sr.json() as SignalResponse, ss = await sm.json() as Summary;
-      setSignal(s); setSummary(ss); setError(false);
-      setLocalPoints(p => {
-        const n = { ...p };
-        arr<FrameResult>(s?.frames).forEach(f => {
-          if (validPrice(f.current_price)) n[f.timeframe] = [...(n[f.timeframe] ?? []).slice(-400), f.current_price];
-        });
-        return n;
-      });
-      const current = arr<FrameResult>(s?.frames).find(f => validPrice(f.current_price))?.current_price;
-      if (validPrice(current)) {
-        await fetch("/api/signals/evaluate", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ exit_ref: current, deadbandPct: .05 }) });
-        const next = await fetch("/api/signals/summary");
-        if (next.ok) setSummary(await next.json() as Summary);
-      }
-    } catch {
-      setError(true);
-    }
-  };
   useEffect(() => {
     const hashChange = () => setView(viewFromHash());
-    const refresh = () => void load();
     if (!window.location.hash) window.location.hash = "#/matrix";
-    void load();
     window.addEventListener("hashchange", hashChange);
-    window.addEventListener("aurora-refresh", refresh);
-    const t = window.setInterval(() => void load(), 30000);
     return () => {
       window.removeEventListener("hashchange", hashChange);
-      window.removeEventListener("aurora-refresh", refresh);
-      window.clearInterval(t);
     };
   }, []);
   const rows = useMemo(() => arr<LedgerRow>(summary?.ledger).filter(x => filter === "ALL" || x.status === filter || x.outcome === filter || x.signal === filter), [summary, filter]);
@@ -179,7 +150,7 @@ export function RealtimeMatrixTab({ live, liveError, riskConfig, onRiskSaved }: 
     : clean(localPoints[selected] ?? []);
   const current = arr<FrameResult>(signal?.frames).find(f => validPrice(f.current_price))?.current_price;
   const m = summary?.metrics, coverage = signal?.quality.real_candle_frames ?? 0;
-  const refresh = () => void load();
+  const refresh = () => window.dispatchEvent(new Event("aurora-refresh"));
 
   return (
     <section className={`view-shell view-${view}`}>
