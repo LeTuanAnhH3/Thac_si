@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { LiveCandlestickChart } from "./LiveCandlestickChart";
 
 type Frame = "1m" | "3m" | "5m" | "15m" | "30m" | "1h" | "2h" | "4h" | "1d" | "1w" | "1mo" | "1y";
 type View = "matrix" | "signals" | "ledger" | "audit";
@@ -14,7 +15,7 @@ interface FrameResult {
   direction: "up" | "down" | "flat";
   has_real_candles: boolean;
   sessionUtc: string;
-  candles: Array<{ close: number }>;
+  candles: Array<{ timestamp:number; open:number; high:number; low:number; close:number; volume?:number }>;
   data_state?: "REAL_CANDLE"|"RESAMPLED"|"LOCAL_POINTS";
   feed_state?: "LIVE_FEED"|"DELAYED"|"DEGRADED";
 }
@@ -83,7 +84,7 @@ function normalizeLiveFrame(raw: any): FrameResult {
     direction: summary.direction==="up"||summary.direction==="down"||summary.direction==="flat"?summary.direction:"flat",
     has_real_candles:candles.length>0,
     sessionUtc: typeof raw?.sessionUtc==="string"?raw.sessionUtc:"—",
-    candles:candles.map((c:any)=>({close:validPrice(c?.close)?c.close:0})),
+    candles:candles.map((c:any)=>({timestamp:finite(c?.timestamp)?c.timestamp:0,open:validPrice(c?.open)?c.open:0,high:validPrice(c?.high)?c.high:0,low:validPrice(c?.low)?c.low:0,close:validPrice(c?.close)?c.close:0,volume:finite(c?.volume)?c.volume:0})),
     data_state:raw?.data_state==="REAL_CANDLE"||raw?.data_state==="RESAMPLED"||raw?.data_state==="LOCAL_POINTS"?raw.data_state:"LOCAL_POINTS",
     feed_state:raw?.feed_state==="LIVE_FEED"||raw?.feed_state==="DELAYED"||raw?.feed_state==="DEGRADED"?raw.feed_state:"DEGRADED",
   };
@@ -166,7 +167,7 @@ export function RealtimeMatrixTab({ live, liveError, riskConfig, onRiskSaved }: 
           <div className="main-column">
             <div className="section-heading"><h2>BIỂU ĐỒ CHÍNH</h2><span>CHỌN KHUNG · 30S POLLING</span></div>
             <div className="tf-controls">{TF_GROUPS.map((group,i)=><div className="tf-group" key={i}>{group.map(id=><button key={id} className={selected===id?"active":""} onClick={()=>setSelected(id)}>{id}</button>)}</div>)}</div>
-            <div className="main-chart"><div className="chart-top"><strong>{selected} · {selectedFrame?.sessionUtc ?? "—"}</strong><span>{fmt(selectedFrame?.current_price)} USD</span></div>{selectedValues.length ? <svg viewBox="0 0 560 140"><polyline fill="none" stroke="#55dcff" strokeWidth="2" points={spark(selectedValues, 560, 140)} /></svg> : <div className="chart-empty">CHƯA ĐỦ HORIZON 300s<br />CANDLE / LOCALPOINTS CHƯA TÍCH LŨY</div>}<div className="chart-foot"><span>{selectedFrame?.has_real_candles ? "CANDLE THẬT" : "LOCAL / NO CANDLE"}</span><span>STD {fmt(volatility(selectedValues))} · RANGE {fmt(selectedFrame?.rangeAbs)}</span></div></div>
+            <div className="main-chart"><div className="chart-top"><strong>{selected} · {selectedFrame?.sessionUtc ?? "—"}</strong><span>{fmt(selectedFrame?.current_price)} USD</span></div><LiveCandlestickChart candles={arr<any>(selectedFrame?.candles)} currentPrice={selectedFrame?.current_price??null} /><div className="chart-foot"><span>{selectedFrame?.data_state ?? (selectedFrame?.has_real_candles?"REAL_CANDLE":"LOCAL_POINTS")} · {selectedFrame?.feed_state ?? "DEGRADED"}</span><span>STD {fmt(volatility(selectedValues))} · RANGE {fmt(selectedFrame?.rangeAbs)}</span></div></div>
             <div className="section-heading"><h2>MA TRẬN 12 KHUNG</h2><span>GIÁ · % · RANGE · ATR · PACE</span></div>
             <div className="frame-grid">{FRAMES.map(({ id, label }) => {
               const f = arr<FrameResult>(signal?.frames).find(x => x.timeframe === id), values = f?.has_real_candles ? clean(arr<any>(f?.candles).map(c => c?.close)) : clean(localPoints[id] ?? []);

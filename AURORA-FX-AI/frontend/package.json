@@ -1,4 +1,3 @@
-
 {
   "name": "aurora-fx-frontend",
   "private": true,
@@ -10,6 +9,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "lightweight-charts": "^5.4.0",
     "lucide-react": "^0.468.0",
     "react": "latest",
     "react-dom": "latest"
